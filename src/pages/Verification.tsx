@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/lib/toast-stub";
-import { ArrowLeft, CheckCircle2, AlertCircle, Camera, RotateCcw, Search, Lock, Briefcase, Clock } from "lucide-react";
+import { ArrowLeft, CheckCircle2, AlertCircle, Camera, RotateCcw, Search, Lock, Briefcase, Clock, Upload } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 type ScanStep = "scan-front" | "flip-document" | "scan-back" | "choose-method" | "complete";
@@ -140,6 +140,8 @@ const Verification = () => {
   const [cameraActive, setCameraActive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const submitInProgressRef = useRef(false);
+  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   
   // Starter jobs preview
   const [starterTasks, setStarterTasks] = useState<StarterTask[]>([]);
@@ -1082,6 +1084,117 @@ const Verification = () => {
     }
   };
 
+  const processImageFile = useCallback(
+    (file: File): Promise<string> => {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Die Datei konnte nicht gelesen werden."));
+        reader.onload = () => {
+          const rawUrl = reader.result as string;
+          const img = new Image();
+          img.onerror = () => reject(new Error("Das Bild konnte nicht geladen werden."));
+          img.onload = () => {
+            const MAX_DIM = 1600;
+            const width = img.naturalWidth || img.width;
+            const height = img.naturalHeight || img.height;
+            if (!width || !height) {
+              resolve(rawUrl);
+              return;
+            }
+            const scale = Math.min(1, MAX_DIM / width, MAX_DIM / height);
+            const targetW = Math.max(1, Math.round(width * scale));
+            const targetH = Math.max(1, Math.round(height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              resolve(rawUrl);
+              return;
+            }
+            // Weißer Hintergrund, damit transparente PNGs nicht schwarz werden.
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, targetW, targetH);
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            try {
+              resolve(canvas.toDataURL("image/jpeg", 0.9));
+            } catch {
+              resolve(rawUrl);
+            }
+          };
+          img.src = rawUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+    },
+    []
+  );
+
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      toast({
+        title: "Ungültiges Dateiformat",
+        description: "Bitte laden Sie ein Bild (z. B. JPG, PNG oder WEBP) hoch.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      toast({
+        title: "Bild zu groß",
+        description: "Bitte laden Sie ein Bild mit maximal 10 MB hoch.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsUploadingDoc(true);
+    try {
+      const dataUrl = await processImageFile(file);
+      if (!dataUrl) {
+        toast({
+          title: "Bild konnte nicht verarbeitet werden",
+          description: "Bitte ein anderes Bild ausprobieren.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // Manueller Upload: Wir umgehen die KI-Erkennung für deutsche Ausweise
+      // und setzen das Bild direkt als Vorder-/Rückseite. So funktioniert der
+      // Upload auch für ausländische Ausweisdokumente.
+      stopCamera();
+      autoScanTriggeredRef.current = false;
+      stabilityCounterRef.current = 0;
+      documentCounterRef.current = 0;
+      setDocumentDetected(false);
+      setIsStable(false);
+      setQualityStatus("waiting");
+
+      if (scanStep === "scan-front") {
+        setFrontImage(dataUrl);
+        setScanStep("flip-document");
+      } else if (scanStep === "scan-back") {
+        setBackImage(dataUrl);
+        setScanStep("choose-method");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unbekannter Fehler";
+      toast({
+        title: "Upload fehlgeschlagen",
+        description: msg,
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploadingDoc(false);
+    }
+  };
+
   const handleMethodSelect = (method: VerificationMethod) => {
     setVerificationMethod(method);
   };
@@ -1585,23 +1698,52 @@ const Verification = () => {
               )}
 
               <div className="flex justify-center gap-3">
-                <Button
-                  onClick={handleScan}
-                  disabled={!cameraActive || isScanning}
-                >
-                  Jetzt scannen
-                </Button>
-                <Button 
-                  variant="outline" 
-                  onClick={resetScan}
-                >
-                  Abbrechen
-                </Button>
+                <div className="flex flex-col items-stretch gap-2">
+                  <div className="flex gap-3">
+                    <Button
+                      onClick={handleScan}
+                      disabled={!cameraActive || isScanning}
+                      className="flex-1"
+                    >
+                      Jetzt scannen
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => uploadInputRef.current?.click()}
+                      disabled={isUploadingDoc}
+                      className="flex-1"
+                    >
+                      {isUploadingDoc ? (
+                        <>
+                          <div className="mr-2 h-4 w-4 animate-spin rounded-full border-b-2 border-current" />
+                          Wird geladen...
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="mr-2 h-4 w-4" />
+                          Dokument hochladen
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  <div className="flex justify-center">
+                    <Button variant="ghost" size="sm" onClick={resetScan}>
+                      Abbrechen
+                    </Button>
+                  </div>
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleDocumentUpload}
+                  />
+                </div>
               </div>
 
               {/* Info text */}
               <p className="text-center text-xs text-muted-foreground">
-                Halten Sie Ihren deutschen Personalausweis oder Aufenthaltstitel ruhig in den Rahmen. Der Scan startet automatisch.
+                Scannen Sie Ihren Ausweis per Kamera oder laden Sie ein Foto hoch. Der Upload eignet sich auch für ausländische Ausweisdokumente, die der Kamera-Scan nicht erkennt.
               </p>
             </motion.div>
           )}
