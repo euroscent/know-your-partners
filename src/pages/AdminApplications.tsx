@@ -35,7 +35,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "@/lib/toast-stub";
 import { format } from "date-fns";
 import { de } from "date-fns/locale";
-import { Eye, Trash2, Search, Users, Download, Check, X, Mail, FileText, Send } from "lucide-react";
+import { Eye, Trash2, Search, Users, Download, Check, X, Mail, FileText, Send, Calendar, Phone, UserPlus } from "lucide-react";
 import { formatDateToGerman } from "@/lib/dateUtils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { readFunctionError } from "@/lib/functionError";
@@ -56,7 +56,20 @@ interface Application {
   street?: string | null;
   postal_code?: string | null;
   city?: string | null;
+  source?: string | null;
+  region?: string | null;
+  country?: string | null;
+  called_at?: string | null;
+  calendly_sent_at?: string | null;
 }
+
+const LEAD_COUNTRIES = [
+  "Deutschland", "Frankreich", "Italien", "Spanien", "Portugal", "Polen",
+  "Rumänien", "Bulgarien", "Griechenland", "Kroatien", "Türkei", "Ukraine",
+  "Marokko", "USA", "sonstiges",
+];
+
+const regionOf = (app: Application) => (app.region === "non_de" ? "non_de" : "de") as "de" | "non_de";
 
 const AdminApplications = () => {
   const navigate = useNavigate();
@@ -70,6 +83,17 @@ const AdminApplications = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [regionFilter, setRegionFilter] = useState<"all" | "de" | "non_de">("all");
+  const [leadDialogOpen, setLeadDialogOpen] = useState(false);
+  const [leadSaving, setLeadSaving] = useState(false);
+  const [leadFirstName, setLeadFirstName] = useState("");
+  const [leadLastName, setLeadLastName] = useState("");
+  const [leadPhone, setLeadPhone] = useState("");
+  const [leadEmail, setLeadEmail] = useState("");
+  const [leadCountry, setLeadCountry] = useState("Deutschland");
+  const [leadOtherCountry, setLeadOtherCountry] = useState("");
+  const [leadNote, setLeadNote] = useState("");
+  const [calendlyUrl, setCalendlyUrl] = useState<string | null>(null);
   const [acceptDialogOpen, setAcceptDialogOpen] = useState(false);
   const [selectedApplication, setSelectedApplication] = useState<Application | null>(null);
     const [startDate, setStartDate] = useState<string>("");
@@ -104,6 +128,7 @@ const AdminApplications = () => {
     }
 
     fetchApplications();
+    fetchCalendlyUrl();
   };
 
   const fetchApplications = async () => {
@@ -120,6 +145,119 @@ const AdminApplications = () => {
 
     setApplications(data || []);
     setLoading(false);
+  };
+
+  // Calendly/Terminbuchungs-Link aus den Firmendaten (company_contact.meeting_booking_url)
+  const fetchCalendlyUrl = async () => {
+    const { data } = await supabase
+      .from("company_contact")
+      .select("meeting_booking_url")
+      .limit(1)
+      .maybeSingle();
+    setCalendlyUrl(data?.meeting_booking_url || null);
+  };
+
+  const toggleCalled = async (app: Application) => {
+    const calledAt = app.called_at ? null : new Date().toISOString();
+    const { error } = await supabase
+      .from("applications")
+      .update({ called_at: calledAt })
+      .eq("id", app.id);
+
+    if (error) {
+      toast.error(tr("Der Anruf-Status konnte nicht aktualisiert werden.", "Could not update the call status."));
+      return;
+    }
+
+    toast.success(calledAt ? tr("Als gecallt markiert.", "Marked as called.") : tr("Gecallt-Status entfernt.", "Called status removed."));
+    fetchApplications();
+  };
+
+  const sendCalendlyLink = async (app: Application) => {
+    if (!calendlyUrl) {
+      toast.error(
+        tr(
+          "Kein Terminbuchungs-Link hinterlegt. Bitte zuerst unter Einstellungen → Firmendaten den Calendly-Link speichern.",
+          "No booking link configured. Please save the Calendly link first under Settings → Company details."
+        )
+      );
+      return;
+    }
+
+    window.open(calendlyUrl, "_blank", "noopener,noreferrer");
+    const { error } = await supabase
+      .from("applications")
+      .update({ calendly_sent_at: new Date().toISOString() })
+      .eq("id", app.id);
+
+    if (error) {
+      toast.error(tr("Termin-Link konnte nicht als gesendet markiert werden.", "Could not mark the booking link as sent."));
+      return;
+    }
+
+    toast.success(tr("Termin-Link geöffnet und als gesendet markiert.", "Booking link opened and marked as sent."));
+    fetchApplications();
+  };
+
+  const closeLeadDialog = () => {
+    setLeadDialogOpen(false);
+    setLeadFirstName(""); setLeadLastName(""); setLeadPhone(""); setLeadEmail("");
+    setLeadCountry("Deutschland"); setLeadOtherCountry(""); setLeadNote("");
+  };
+
+  const leadCountryValue = () => (leadCountry === "sonstiges" ? leadOtherCountry.trim() : leadCountry);
+  const leadRegion = (): "de" | "non_de" =>
+    leadCountryValue().toLowerCase() === "deutschland" ? "de" : "non_de";
+
+  const handleLeadSubmit = async () => {
+    const first = leadFirstName.trim();
+    const last = leadLastName.trim();
+    const phone = leadPhone.trim();
+    const country = leadCountryValue();
+    if (!first || !last || !phone) {
+      toast.error(tr("Bitte Vorname, Nachname und Telefon ausfüllen.", "Please fill in first name, last name and phone."));
+      return;
+    }
+    if (leadCountry === "sonstiges" && !country) {
+      toast.error(tr("Bitte das Land des Leads angeben.", "Please provide the lead's country."));
+      return;
+    }
+
+    // E-Mail ist im Bewerbungsverfahren (Kontoerstellung) Pflichtfeld;
+    // ohne bekannte E-Mail wird ein eindeutiger Platzhalter erzeugt.
+    let email = leadEmail.trim().toLowerCase();
+    if (!email) {
+      const slug = `${first}.${last}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9.]/g, "");
+      email = `${slug || "lead"}@vic.lead`;
+    }
+
+    setLeadSaving(true);
+    try {
+      const { error } = await supabase.from("applications").insert({
+        first_name: first,
+        last_name: last,
+        phone,
+        email,
+        message: leadNote.trim() || null,
+        status: "pending",
+        source: "telegram",
+        region: leadRegion(),
+        country: leadRegion() === "de" ? null : country,
+      });
+      if (error) throw error;
+      toast.success(
+        tr(
+          `Lead erfasst (${leadRegion() === "de" ? "🇩🇪 DE" : "🌍 Non-DE"}) und im Bewerbungs-Pipeline angelegt.`,
+          `Lead captured (${leadRegion() === "de" ? "🇩🇪 DE" : "🌍 Non-DE"}) and added to the applicant pipeline.`
+        )
+      );
+      closeLeadDialog();
+      fetchApplications();
+    } catch (error: any) {
+      toast.error(error?.message || tr("Der Lead konnte nicht gespeichert werden.", "The lead could not be saved."));
+    } finally {
+      setLeadSaving(false);
+    }
   };
 
   // Live-Updates für neue/aktualisierte Bewerbungen
@@ -308,13 +446,15 @@ const AdminApplications = () => {
       app.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
       app.phone.includes(searchTerm);
 
+    const matchesRegion = regionFilter === "all" || regionOf(app) === regionFilter;
+
     if (activeTab === "contacted") {
-      return matchesSearch && app.status === "contacted";
+      return matchesSearch && matchesRegion && app.status === "contacted";
     }
 
     // Regular applications tab - exclude "contacted"
     const matchesStatus = statusFilter === "all" ? app.status !== "contacted" : app.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    return matchesSearch && matchesRegion && matchesStatus;
   });
 
   const regularApps = applications.filter((a) => a.status !== "contacted");
@@ -328,6 +468,12 @@ const AdminApplications = () => {
     contacted: contactedApps.length,
   };
 
+  const regionCounts = {
+    all: applications.length,
+    de: applications.filter((a) => regionOf(a) === "de").length,
+    non_de: applications.filter((a) => regionOf(a) === "non_de").length,
+  };
+
   if (loading) {
     return <PageLoader />;
   }
@@ -337,6 +483,10 @@ const AdminApplications = () => {
       <div className="flex items-center gap-2">
         <Users className="h-6 w-6" />
         <h1 className="text-2xl font-semibold">{tr("Neue Bewerber", "New applicants")} ({stats.total})</h1>
+        <Button size="sm" className="ml-4 gap-1" onClick={() => setLeadDialogOpen(true)}>
+          <UserPlus className="h-4 w-4" />
+          {tr("Lead erfassen", "Capture lead")}
+        </Button>
         {notice && <p role="status" className="text-primary">{notice}</p>}
       </div>
 
@@ -396,7 +546,7 @@ const AdminApplications = () => {
           <h2 className="text-lg font-medium">Bewerbungen verwalten</h2>
 
           {/* Search and Filter */}
-          <div className="flex gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -405,6 +555,26 @@ const AdminApplications = () => {
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="pl-9"
               />
+            </div>
+            <div className="flex items-center rounded-md border overflow-hidden" role="group" aria-label={tr("DE / Non-DE Filter", "DE / Non-DE filter")}>
+              {([
+                ["all", tr("Alle", "All")],
+                ["de", "🇩🇪 DE"],
+                ["non_de", "🌍 Non-DE"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setRegionFilter(value)}
+                  className={`px-3 py-2 text-sm font-medium transition-colors ${
+                    regionFilter === value
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-background hover:bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {label} ({regionCounts[value]})
+                </button>
+              ))}
             </div>
             <Select value={statusFilter === "contacted" ? "all" : statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="w-[180px]">
@@ -450,6 +620,25 @@ const AdminApplications = () => {
                             {app.birth_date 
                               ? `Geboren: ${formatDateToGerman(app.birth_date)}`
                               : "Keine Geburtsdaten"}
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            <Badge
+                              variant="outline"
+                              className={
+                                regionOf(app) === "de"
+                                  ? "border-green-300 bg-green-50 text-green-800 hover:bg-green-50"
+                                  : "border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-50"
+                              }
+                            >
+                              {regionOf(app) === "de"
+                                ? "🇩🇪 DE"
+                                : `🌍 Non-DE${app.country ? ` · ${app.country}` : ""}`}
+                            </Badge>
+                            {app.source === "telegram" && (
+                              <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-50">
+                                💬 Telegram
+                              </Badge>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -544,6 +733,28 @@ const AdminApplications = () => {
                         )}
                         {app.status === "pending" && (
                           <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                              onClick={() => sendCalendlyLink(app)}
+                            >
+                              <Calendar className="h-4 w-4 mr-1" />
+                              {app.calendly_sent_at ? "Termin-Link erneut" : "Termin-Link"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className={
+                                app.called_at
+                                  ? "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                  : "text-slate-500 hover:text-slate-700 hover:bg-slate-100"
+                              }
+                              onClick={() => toggleCalled(app)}
+                            >
+                              <Phone className="h-4 w-4 mr-1" />
+                              {app.called_at ? tr("Gecallt ✓", "Called ✓") : tr("Gecallt", "Called")}
+                            </Button>
                             <Button
                               size="sm"
                               variant="ghost"
@@ -674,6 +885,24 @@ const AdminApplications = () => {
                   <p className="text-muted-foreground">Eingegangen</p>
                   <p className="font-medium">{format(new Date(detailApplication.created_at), "dd.MM.yyyy, HH:mm", { locale: de })}</p>
                 </div>
+                <div>
+                  <p className="text-muted-foreground">{tr("Herkunft", "Source")}</p>
+                  <p className="font-medium">{detailApplication.source === "telegram" ? "💬 Telegram" : "🌐 Web"}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">{tr("Region", "Region")}</p>
+                  <p className="font-medium">
+                    {regionOf(detailApplication) === "de" ? "🇩🇪 DE" : `🌍 Non-DE${detailApplication.country ? ` · ${detailApplication.country}` : ""}`}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">{tr("Anruf", "Call")}</p>
+                  <p className="font-medium">{detailApplication.called_at ? `📞 ${format(new Date(detailApplication.called_at), "dd.MM.yyyy, HH:mm", { locale: de })}` : tr("Noch nicht gecallt", "Not called yet")}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">{tr("Termin-Link", "Booking link")}</p>
+                  <p className="font-medium">{detailApplication.calendly_sent_at ? `📅 ${format(new Date(detailApplication.calendly_sent_at), "dd.MM.yyyy, HH:mm", { locale: de })}` : tr("Noch nicht gesendet", "Not sent yet")}</p>
+                </div>
               </div>
 
               {detailApplication.message && (
@@ -740,6 +969,81 @@ const AdminApplications = () => {
               )}
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Lead erfassen (Telegram-Vic) */}
+      <Dialog open={leadDialogOpen} onOpenChange={(open) => { if (open) setLeadDialogOpen(true); else closeLeadDialog(); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{tr("Telegram-Lead erfassen", "Capture Telegram lead")}</DialogTitle>
+            <DialogDescription>
+              {tr("Vic über Telegram in den Bewerbungs-Pipeline übernehmen – DE und Non-DE werden automatisch getrennt.", "Take a vic from Telegram into the applicant pipeline – DE and Non-DE are separated automatically.")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>{tr("Vorname", "First name")} *</Label>
+                <Input value={leadFirstName} onChange={(e) => setLeadFirstName(e.target.value)} placeholder="Ana" />
+              </div>
+              <div className="space-y-2">
+                <Label>{tr("Nachname", "Last name")} *</Label>
+                <Input value={leadLastName} onChange={(e) => setLeadLastName(e.target.value)} placeholder="Vicente" />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>{tr("Telefon (international)", "Phone (international)")} *</Label>
+              <Input value={leadPhone} onChange={(e) => setLeadPhone(e.target.value)} placeholder="+351 912 000 000" />
+            </div>
+            <div className="space-y-2">
+              <Label>{tr("E-Mail (optional)", "E-mail (optional)")}</Label>
+              <Input value={leadEmail} onChange={(e) => setLeadEmail(e.target.value)} placeholder="ana@example.com" />
+              <p className="text-xs text-muted-foreground">
+                {tr("Ohne E-Mail wird ein Platzhalter erzeugt, z. B. ana.vicente@vic.lead", "Without an e-mail a placeholder is generated, e.g. ana.vicente@vic.lead")}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label>{tr("Land", "Country")} *</Label>
+              <Select value={leadCountry} onValueChange={setLeadCountry}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {LEAD_COUNTRIES.map((country) => (
+                    <SelectItem key={country} value={country}>{country === "sonstiges" ? tr("Sonstiges…", "Other…") : country}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {leadCountry === "sonstiges" && (
+              <div className="space-y-2">
+                <Label>{tr("Land angeben", "Provide country")}</Label>
+                <Input value={leadOtherCountry} onChange={(e) => setLeadOtherCountry(e.target.value)} placeholder={tr("z. B. Kasachstan", "e.g. Kazakhstan")} />
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label>{tr("Anmerkung (optional)", "Note (optional)")}</Label>
+              <textarea
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm min-h-[70px]"
+                value={leadNote}
+                onChange={(e) => setLeadNote(e.target.value)}
+                placeholder={tr("Notizen aus dem Telegram-Chat…", "Notes from the Telegram chat…")}
+              />
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+              {tr("Klassifizierung:", "Classification:")}
+              <Badge variant="outline" className={leadRegion() === "de" ? "border-green-300 bg-green-50 text-green-800 hover:bg-green-50" : "border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-50"}>
+                {leadRegion() === "de" ? "🇩🇪 DE" : "🌍 Non-DE"}
+              </Badge>
+              <Badge variant="outline" className="border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-50">💬 Telegram</Badge>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={closeLeadDialog} disabled={leadSaving}>{tr("Abbrechen", "Cancel")}</Button>
+            <Button onClick={handleLeadSubmit} disabled={leadSaving}>
+              <UserPlus className="h-4 w-4 mr-1" />
+              {leadSaving ? tr("Wird gespeichert…", "Saving…") : tr("Lead erfassen", "Capture lead")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

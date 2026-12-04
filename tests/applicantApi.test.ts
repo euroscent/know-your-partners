@@ -55,7 +55,7 @@ async function harness(failure?: string, existing = false, chosen = false, accep
     },
   };
   let handler: ((req: Request) => Promise<Response>) | undefined;
-  const source = readFileSync(new URL("../selfhost/functions/applicant-api/index.ts", import.meta.url), "utf8").replace(/^import .*;\n/gm, "");
+  const source = readFileSync(new URL("../selfhost/functions/applicant-api/index.ts", import.meta.url), "utf8").replace(/^import .*;\r?\n/gm, "");
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(source);
   new Function("createClient", "corsHeaders", "z", "Deno", js)(() => client, {}, z, {
     env: { get: (name: string) => name === "APPLICANT_ALLOWED_ORIGINS" ? "http://localhost:8080" : "test" },

@@ -206,10 +206,13 @@ export type Database = {
       applications: {
         Row: {
           birth_date: string | null
+          calendly_sent_at: string | null
+          called_at: string | null
           coupon_code: string | null
           coupon_sent: boolean
           coupon_sent_at: string | null
           created_at: string
+          country: string | null
           email: string
           employment_type: string | null
           first_name: string
@@ -218,17 +221,22 @@ export type Database = {
           meeting_requested_at: string | null
           message: string | null
           phone: string
+          region: string
           resume_path: string | null
+          source: string
           reviewed_at: string | null
           reviewed_by: string | null
           status: string
         }
         Insert: {
           birth_date?: string | null
+          calendly_sent_at?: string | null
+          called_at?: string | null
           coupon_code?: string | null
           coupon_sent?: boolean
           coupon_sent_at?: string | null
           created_at?: string
+          country?: string | null
           email: string
           employment_type?: string | null
           first_name: string
@@ -237,17 +245,22 @@ export type Database = {
           meeting_requested_at?: string | null
           message?: string | null
           phone: string
+          region?: string
           resume_path?: string | null
+          source?: string
           reviewed_at?: string | null
           reviewed_by?: string | null
           status?: string
         }
         Update: {
           birth_date?: string | null
+          calendly_sent_at?: string | null
+          called_at?: string | null
           coupon_code?: string | null
           coupon_sent?: boolean
           coupon_sent_at?: string | null
           created_at?: string
+          country?: string | null
           email?: string
           employment_type?: string | null
           first_name?: string
@@ -256,7 +269,9 @@ export type Database = {
           meeting_requested_at?: string | null
           message?: string | null
           phone?: string
+          region?: string
           resume_path?: string | null
+          source?: string
           reviewed_at?: string | null
           reviewed_by?: string | null
           status?: string

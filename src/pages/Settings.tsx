@@ -945,6 +945,21 @@ const Settings = () => {
                     </div>
                   </div>
 
+                  <div className="space-y-4">
+                    <h3 className="font-medium">Terminbuchung (Calendly)</h3>
+                    <div className="space-y-2">
+                      <Label>Calendly / Terminbuchungs-Link</Label>
+                      <Input
+                        placeholder="https://calendly.com/euroscent/kennlernr-gespraech"
+                        value={contactInfo.meeting_booking_url || ""}
+                        onChange={(e) => setContactInfo({ ...contactInfo, meeting_booking_url: e.target.value })}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Wird in „Neue Bewerber“ als Termin-Link für ausstehende Bewerbungen (DE & Non-DE) verwendet.
+                      </p>
+                    </div>
+                  </div>
+
                   <div className="flex justify-end pt-4">
                     <Button onClick={updateContactInfo}>
                       Speichern
